@@ -1,0 +1,19 @@
+{
+  "name": "aql-marketplace-studio",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "check": "node --check server.mjs && node --check public/app.js && node --check public/renderer.js && node --check public/dtf-core.js && node --check public/dtf-worker.js && node --check public/dtf-png.js && node --check public/dtf.js && node --check public/dtf-proof.js",
+    "test": "node tests/smoke.mjs",
+    "test:dtf": "node tests/dtf-core.mjs && node tests/dtf-worker.mjs && node tests/dtf-browser.mjs && node tests/dtf-proof.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "playwright-core": "^1.56.1",
+    "jszip": "^3.10.1"
+  }
+}
