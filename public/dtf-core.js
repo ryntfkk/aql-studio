@@ -17,7 +17,10 @@ export function normalizeSettings(raw={},sourceWidth,sourceHeight){
  if(Object.values(crop).some(v=>!Number.isInteger(v))||crop.x<0||crop.y<0||crop.width<1||crop.height<1||crop.x+crop.width>sourceWidth||crop.y+crop.height>sourceHeight)throw new Error('Area crop berada di luar gambar.');
  const s={crop,widthCm:number(raw,'widthCm',29.7,.1,250),dpi:number(raw,'dpi',300,72,2400),lpi:number(raw,'lpi',30,10,120),angle:number(raw,'angle',22.5,-180,180),density:number(raw,'density',100,1,100),minDotMm:number(raw,'minDotMm',.15,0,2),gapMm:number(raw,'gapMm',.15,0,2),gamma:number(raw,'gamma',1,.1,5),brightness:number(raw,'brightness',0,-100,100),contrast:number(raw,'contrast',0,-100,100),saturation:number(raw,'saturation',100,0,200),tolerance:number(raw,'tolerance',15,0,100),softness:number(raw,'softness',15,0,100),alphaCutoff:number(raw,'alphaCutoff',2,0,100),edgeFadeMm:number(raw,'edgeFadeMm',0,0,100),sharpen:number(raw,'sharpen',0,0,100),solidThreshold:number(raw,'solidThreshold',98,50,100),protectEdges:raw.protectEdges===undefined?true:!!raw.protectEdges,shape:raw.shape??'round',mode:raw.mode??'alpha',invert:!!raw.invert,knockout:!!raw.knockout,mirror:!!raw.mirror,monochrome:!!raw.monochrome,knockoutColor:color(raw.knockoutColor,'#000000'),inkColor:color(raw.inkColor,'#ffffff')};
  if(!['round','ellipse','square','diamond','line','cross'].includes(s.shape))throw new Error('Bentuk titik tidak dikenal.');
- if(!['full','alpha','luminance','solid'].includes(s.mode))throw new Error('Mode raster tidak dikenal.');
+ s.inkLevel=raw.inkLevel??'balanced';s.toneKnockout=raw.toneKnockout??'none';
+ if(!['more','balanced','less'].includes(s.inkLevel))throw new Error('Tingkat tinta tidak dikenal.');
+ if(!['none','dark','light'].includes(s.toneKnockout))throw new Error('Pilihan knockout tonal tidak dikenal.');
+ if(!['full','alpha','luminance','solid','tonal'].includes(s.mode))throw new Error('Mode raster tidak dikenal.');
  s.width=Math.max(1,Math.round(s.widthCm/2.54*s.dpi));s.height=Math.max(1,Math.round(s.widthCm/2.54*s.dpi*crop.height/crop.width));
  if(s.width>30000||s.height>30000||s.width*s.height>400000000)throw new Error('Ekspor melebihi batas 30.000 px per sisi atau 400 megapiksel. Kurangi ukuran cetak atau DPI; hasil tidak diperkecil otomatis.');
  const cellMm=25.4/s.lpi;
@@ -33,8 +36,19 @@ function prepare(source,s){
   let a=input[i+3]/255;if(!a)continue;
   let r=input[i],g=input[i+1],b=input[i+2];
   if(s.knockout){const distance=Math.hypot(r-key[0],g-key[1],b-key[2])/(255*Math.sqrt(3))*100;const k=s.softness===0?(distance>s.tolerance?1:0):clamp((distance-s.tolerance)/s.softness,0,1);a*=k;}
+  // Achromatic extraction keeps saturated hues: pure red survives light
+  // knockout fully instead of being mistaken for a bright gray background.
+  if(s.toneKnockout==='dark'){
+   const remaining=Math.max(r,g,b)/255;a*=remaining;
+   // Remove the black matte from RGB as well as alpha. Keeping gray RGB here
+   // would attenuate the same tone twice when composited on a dark garment.
+   if(remaining){r/=remaining;g/=remaining;b/=remaining;}
+  }else if(s.toneKnockout==='light'){
+   const matte=Math.min(r,g,b)/255,remaining=1-matte;a*=remaining;
+   if(remaining){r=(r-255*matte)/remaining;g=(g-255*matte)/remaining;b=(b-255*matte)/remaining;}
+  }
   if(a<=s.alphaCutoff/100)continue;
-  if(s.sharpen){const pixel=i/4,x=pixel%source.width,y=Math.floor(pixel/source.width),amount=s.sharpen/100;let sums=[0,0,0],weight=0;for(const j of [x>0?i-4:i,x<source.width-1?i+4:i,y>0?i-source.width*4:i,y<source.height-1?i+source.width*4:i]){const w=input[j+3]/255;weight+=w;for(let ch=0;ch<3;ch++)sums[ch]+=input[j+ch]*w;}if(weight){r+=(r-sums[0]/weight)*amount;g+=(g-sums[1]/weight)*amount;b+=(b-sums[2]/weight)*amount;}}
+  if(s.sharpen){const pixel=i/4,x=pixel%source.width,y=Math.floor(pixel/source.width),amount=s.sharpen/100;let sums=[0,0,0],weight=0;for(const j of [x>0?i-4:i,x<source.width-1?i+4:i,y>0?i-source.width*4:i,y<source.height-1?i+source.width*4:i]){let w=input[j+3]/255,channels=[input[j],input[j+1],input[j+2]];if(s.toneKnockout==='dark'){const k=Math.max(...channels)/255;w*=k;channels=k?channels.map(v=>v/k):[0,0,0];}else if(s.toneKnockout==='light'){const m=Math.min(...channels)/255,k=1-m;w*=k;channels=k?channels.map(v=>(v-255*m)/k):[0,0,0];}weight+=w;for(let ch=0;ch<3;ch++)sums[ch]+=channels[ch]*w;}if(weight){r+=(r-sums[0]/weight)*amount;g+=(g-sums[1]/weight)*amount;b+=(b-sums[2]/weight)*amount;}}
   const l=.2126*r+.7152*g+.0722*b;
   r=l+(r-l)*sat;g=l+(g-l)*sat;b=l+(b-l)*sat;
   out[i]=clamp((r-127.5)*factor+127.5+s.brightness*2.55,0,255);out[i+1]=clamp((g-127.5)*factor+127.5+s.brightness*2.55,0,255);out[i+2]=clamp((b-127.5)*factor+127.5+s.brightness*2.55,0,255);out[i+3]=Math.round(a*255);
@@ -91,13 +105,29 @@ export function renderStrip(source,s,yStart,rows,xStart=0,columns=s.width){
  if(!Number.isInteger(yStart)||!Number.isInteger(rows)||yStart<0||rows<1||yStart+rows>s.height)throw new Error('Strip di luar gambar.');
  if(!Number.isInteger(xStart)||!Number.isInteger(columns)||xStart<0||columns<1||xStart+columns>s.width)throw new Error('Kolom strip di luar gambar.');
  const input=prepare(source,s),out=new Uint8ClampedArray(columns*rows*4),c=s.crop,cell=s.dpi/s.lpi,co=Math.cos(s.angle*TAU),si=Math.sin(s.angle*TAU),maxR=(1-s.gapMm/(25.4/s.lpi))/2,minR=s.minDotMm/(25.4/s.lpi)/2,fade=s.edgeFadeMm*s.dpi/25.4,ink=rgb(s.inkColor),pixel=[0,0,0,0],center=[0,0,0,0];
- const edges=s.mode==='alpha'&&s.protectEdges?sharpEdges(input,source,s):null;
+ const edges=(s.mode==='alpha'||s.mode==='tonal')&&s.protectEdges?sharpEdges(input,source,s):null;
  let inkPixels=0,sourceAlphaSum=0;
  const alphaAt=(a,x,y)=>fade?a*clamp(Math.min(x,y,s.width-x,s.height-y)/fade,0,1):a;
  const sourceAt=(x,y,target)=>sample(input,source.width,c,c.x+x/s.width*c.width-.5,c.y+y/s.height*c.height-.5,target);
  for(let yy=0;yy<rows;yy++)for(let xx=0;xx<columns;xx++){
   const x=(s.mirror?s.width-xStart-xx-.5:xStart+xx+.5),y=yStart+yy+.5,i=(yy*columns+xx)*4;
   sourceAt(x,y,pixel);let alpha=alphaAt(pixel[3],x,y);sourceAlphaSum+=alpha;if(alpha<=s.alphaCutoff/100)continue;
+  if(s.mode==='tonal'){
+   const exponent=s.inkLevel==='more'?.7:s.inkLevel==='less'?1.5:1;
+   // For no extraction, open gaps even in opaque ink. With extraction, retain
+   // the white/black endpoint while smoothly adjusting only the intermediate tones.
+   const ceiling=s.toneKnockout==='none'?(s.inkLevel==='more'?.90:s.inkLevel==='less'?.55:.75):1;
+   const coverage=Math.pow(alpha,exponent/s.gamma)*ceiling*s.density/100;
+   const sx=clamp(Math.floor(c.x+x/s.width*c.width),c.x,c.x+c.width-1),sy=clamp(Math.floor(c.y+y/s.height*c.height),c.y,c.y+c.height-1);
+   // Preserve only high-alpha contour detail at full density. The rest of a
+   // solid shape still gets screened. Removed pixels are never restored.
+   const protectedEdge=s.density===100&&alpha>=s.solidThreshold/100&&alpha===pixel[3]&&!!edges?.[sy*source.width+sx];
+   const u=(x*co+y*si)/cell,v=(-x*si+y*co)/cell;
+   if(protectedEdge||coverage>=threshold(s.shape,u-Math.floor(u)-.5,v-Math.floor(v)-.5)){
+    out[i]=s.monochrome?ink[0]:pixel[0];out[i+1]=s.monochrome?ink[1]:pixel[1];out[i+2]=s.monochrome?ink[2]:pixel[2];out[i+3]=255;inkPixels++;
+   }
+   continue;
+  }
   if(s.mode==='solid'||s.mode==='alpha'){
    let solid=alpha>=(s.mode==='solid'?.5:s.solidThreshold/100);
    if(!solid&&s.mode==='alpha'){

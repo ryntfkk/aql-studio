@@ -2,9 +2,9 @@ import {normalizeSettings} from './dtf-core.js';
 import {applyPrintProof} from './dtf-proof.js';
 
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
-const defaults={widthCm:29.7,dpi:300,lpi:35,angle:22.5,shape:'round',mode:'alpha',density:100,minDotMm:.12,gapMm:.1,gamma:1,brightness:0,contrast:0,saturation:100,invert:false,knockout:false,knockoutColor:'#ffffff',tolerance:8,softness:8,alphaCutoff:2,edgeFadeMm:0,mirror:false,monochrome:false,inkColor:'#ffffff',sharpen:0,solidThreshold:98,protectEdges:true};
+const defaults={widthCm:29.7,dpi:300,lpi:35,angle:22.5,shape:'round',mode:'alpha',density:100,minDotMm:.12,gapMm:.1,gamma:1,brightness:0,contrast:0,saturation:100,invert:false,knockout:false,knockoutColor:'#ffffff',tolerance:8,softness:8,alphaCutoff:2,edgeFadeMm:0,mirror:false,monochrome:false,inkColor:'#ffffff',sharpen:0,solidThreshold:98,protectEdges:true,inkLevel:'balanced',toneKnockout:'none'};
 const presets={fades:{lpi:35,density:100,gapMm:.1,minDotMm:.12,mode:'alpha',shape:'round'},text:{mode:'solid',density:100},balanced:{lpi:30,density:80,gapMm:.15,minDotMm:.15,mode:'full',shape:'round'},vintage:{lpi:22,density:70,gapMm:.2,minDotMm:.2,mode:'full',shape:'round'},fine:{lpi:50,density:80,gapMm:.08,minDotMm:.08,mode:'full',shape:'round'}};
-const modeHelp={alpha:'Fades & Shadows: warna solid, termasuk hitam, tetap utuh. Hanya transparansi/gradasi alpha yang diraster. Latar putih atau krem tidak dihapus otomatis.',solid:'Teks & logo: tanpa lubang raster. Alpha 50% ke atas dibuat solid untuk menjaga huruf dan garis; alpha lebih rendah dibuang. Gunakan Fades & Shadows untuk asap atau glow.',full:'Seluruh desain: membuka celah juga pada warna solid. Tulisan kecil, garis tipis, dan ukiran dapat terputus; pilih Fades & Shadows atau Teks & logo untuk menjaga detail.',luminance:'Luminansi: kecerahan warna menentukan raster. Area terang berubah menjadi celah, meski sumbernya opak. Mode ini mengubah tampilan desain.'};
+const modeHelp={tonal:'Full Design: transisi tonal mengikuti tingkat tinta dan knockout. None membuka celah tanpa memilih warna untuk dihapus; Dark menghapus hitam dan Light menghapus putih. Periksa detail kecil pada ukuran cetak.',alpha:'Fades & Shadows: warna solid, termasuk hitam, tetap utuh. Hanya transparansi/gradasi alpha yang diraster. Latar putih atau krem tidak dihapus otomatis.',solid:'Teks & logo: tanpa lubang raster. Alpha 50% ke atas dibuat solid untuk menjaga huruf dan garis; alpha lebih rendah dibuang. Gunakan Fades & Shadows untuk asap atau glow.',full:'Seluruh desain: membuka celah juga pada warna solid. Tulisan kecil, garis tipis, dan ukiran dapat terputus; pilih Fades & Shadows atau Teks & logo untuk menjaga detail.',luminance:'Luminansi: kecerahan warna menentukan raster. Area terang berubah menjadi celah, meski sumbernya opak. Mode ini mengubah tampilan desain.'};
 const numericKeys=Object.keys(defaults).filter(k=>typeof defaults[k]==='number');
 let state={...defaults},source=null,sourceName='desain',sourceCanvas=null,previewCanvas=null,inspection=false,view='result',background='transparent',picking=false,worker=null,job=0,timer=null,busy=false,exporting=false,loadSequence=0,history=[],future=[],lastSnapshot='',previewVersion=-1,revision=0,sourceAnalysis=null;
 const canvas=$('#preview'),ctx=canvas.getContext('2d'),stage=$('#stage'),wrap=$('#canvas-wrap');
@@ -28,16 +28,38 @@ function syncControls(){
  const c=state.crop||{x:0,y:0,width:source?.width||1,height:source?.height||1};
  for(const k of ['x','y','width','height'])if(document.activeElement!==$('#crop-'+k))$('#crop-'+k).value=c[k];
  for(const el of $$('output[data-for]'))el.value=state[el.dataset.for]+(['density','saturation'].includes(el.dataset.for)?'%':'');
- $('#mode-help').textContent=modeHelp[state.mode]||'';
+ $('#mode-help').textContent=(modeHelp[state.mode]||'')+(state.toneKnockout!=='none'?' Knockout tonal yang dipilih tetap diterapkan sebelum raster.':'');
  const geometrical=['full','luminance'].includes(state.mode);
  for(const key of ['minDotMm','gapMm'])$(`[data-key="${key}"]`).disabled=!geometrical;
  for(const key of ['lpi','angle','shape','density','gamma'])$(`[data-key="${key}"]`).disabled=state.mode==='solid';
- $('[data-key="solidThreshold"]').disabled=state.mode!=='alpha';$('[data-key="protectEdges"]').disabled=state.mode!=='alpha';
+ $('[data-key="solidThreshold"]').disabled=!['alpha','tonal'].includes(state.mode);$('[data-key="protectEdges"]').disabled=!['alpha','tonal'].includes(state.mode);
  $('[data-key="invert"]').disabled=state.mode!=='luminance';
- $('#screen-help').textContent=geometrical?'Ukuran titik/celah bersifat nominal; titik di kontur dapat terpotong. Cakupan aktual dibatasi bentuk dan celah.':'Ukuran titik/celah minimum tidak diterapkan pada mode ini agar warna solid dan detail tidak dilubangi. Uji cetak diperlukan pada gradasi sangat halus.';
- updateHistory();updateDimensions();
+ $('#screen-help').textContent=geometrical?'Ukuran titik/celah bersifat nominal; titik di kontur dapat terpotong. Cakupan aktual dibatasi bentuk dan celah.':state.mode==='tonal'?'Full Design memakai transisi cakupan hingga solid; minimum titik/celah tidak diterapkan. Cek Detail cetak 1:1 dan uji cetak bagian gradasi halus.':'Ukuran titik/celah minimum tidak diterapkan pada mode ini agar warna solid dan detail tidak dilubangi. Uji cetak diperlukan pada gradasi sangat halus.';
+ syncQuickControls();updateHistory();updateDimensions();
 }
 function updateHistory(){$('#undo').disabled=!history.length;$('#redo').disabled=!future.length;}
+const quickStyles={vintage:22,standard:35,fine:50};
+function syncQuickControls(){
+ const tonal=state.mode==='tonal',fades=state.mode==='alpha';
+ $('#quick-state').textContent=tonal?'Full Design':fades?'Fades & Shadows':'Mode lanjutan';
+ for(const b of $$('[data-quick-mode]'))b.setAttribute('aria-pressed',String(b.dataset.quickMode===state.mode));
+ for(const b of $$('[data-quick-ink]')){b.setAttribute('aria-pressed',String(tonal&&b.dataset.quickInk===state.inkLevel));b.disabled=!tonal;}
+ $('#quick-ink-value').textContent=tonal?({more:'More Ink',balanced:'Balanced',less:'Less Ink'}[state.inkLevel]):'Full Design saja';
+ $('#quick-ink-help').textContent=tonal?'Tingkat tinta mengubah kurva transisi; warna asli tetap dipakai. Cakupan aktual terlihat pada pratinjau.':'Ink Level tidak diterapkan pada mode ini. Fades & Shadows menjaga area solid dan meraster transparansi.';
+ $('#quick-mode-help').textContent=$('#mode-help').textContent;
+ $('#quick-lpi').value=Math.max(15,Math.min(65,state.lpi));$('#quick-lpi').disabled=state.mode==='solid';
+ $('#quick-lpi-value').value=`${state.lpi} LPI${state.lpi<15||state.lpi>65?' · kustom':''}`;
+ $('#quick-lpi-help').textContent=state.mode==='solid'?'Teks & logo tidak memakai pola raster.':state.lpi<15||state.lpi>65?'Nilai kustom dari kontrol lanjutan. Menggeser slider memakai rentang 15–65 LPI.':'LPI mengikuti ukuran cetak, bukan zoom layar.';
+ for(const b of $$('[data-quick-style]')){b.disabled=state.mode==='solid';b.setAttribute('aria-pressed',String(state.lpi===quickStyles[b.dataset.quickStyle]&&state.shape==='round'&&state.angle===22.5));}
+ for(const b of $$('[data-quick-knockout]')){b.setAttribute('aria-pressed',String(!state.knockout&&b.dataset.quickKnockout===state.toneKnockout));}
+ $('#quick-knockout-help').textContent=state.knockout?'Knockout warna kustom aktif di pengaturan lanjutan. Pilih None untuk menonaktifkannya.':state.toneKnockout==='dark'?'Dark areas untuk kain gelap: hitam menjadi transparan, termasuk teks hitam. Untuk baju putih pilih Light areas atau None.':state.toneKnockout==='light'?'Light areas untuk kain terang: putih menjadi transparan, hitam tetap menjadi tinta. Bagian terang di dalam desain ikut diproses.':'None tidak menghapus warna desain. Warna kain hanya mengubah latar pratinjau.';
+}
+function quickChanged(){ $('#preset').value='custom';changed(); }
+for(const b of $$('[data-quick-mode]'))b.addEventListener('click',()=>{state.mode=b.dataset.quickMode;quickChanged();});
+for(const b of $$('[data-quick-ink]'))b.addEventListener('click',()=>{state.inkLevel=b.dataset.quickInk;quickChanged();});
+$('#quick-lpi').addEventListener('input',e=>{state.lpi=Number(e.target.value);quickChanged();});
+for(const b of $$('[data-quick-style]'))b.addEventListener('click',()=>{state.lpi=quickStyles[b.dataset.quickStyle];state.shape='round';state.angle=22.5;quickChanged();});
+for(const b of $$('[data-quick-knockout]'))b.addEventListener('click',()=>{state.toneKnockout=b.dataset.quickKnockout;state.knockout=false;quickChanged();});
 function record(){const now=snapshot();if(now!==lastSnapshot){history.push(lastSnapshot);if(history.length>60)history.shift();future=[];lastSnapshot=now;}updateHistory();}
 function fullCrop(){return{x:0,y:0,width:source.width,height:source.height};}
 function getSettings(){return normalizeSettings(state,source.width,source.height);}
@@ -53,8 +75,10 @@ function updateDimensions(){
   if(sourceDpi<state.dpi)warnings.push(`Sumber ${Math.round(sourceDpi)} DPI akan diperbesar; detail baru tidak tercipta.`);
   if(state.mode!=='solid'&&state.dpi/state.lpi<4)warnings.push('Kurang dari 4 piksel per sel raster; naikkan DPI untuk bentuk titik lebih presisi.');
   if(pixels>100e6)warnings.push('Ekspor besar: proses dan unduhan membutuhkan lebih banyak waktu serta memori. Batas 400 MP bergantung pada kapasitas perangkat.');
-  if(state.mode==='alpha'&&sourceAnalysis?.opaque&&!state.knockout&&!state.edgeFadeMm)warnings.push('Sumber tidak memiliki transparansi. Fades & Shadows menjaga gambar utuh; gunakan knockout yang dipilih sendiri bila ingin menghapus latar.');
-  if(state.mode==='full'||state.mode==='luminance')warnings.push('Mode ini dapat memutus teks kecil dan garis tipis. Gunakan Fades & Shadows atau Teks & logo untuk menjaga detail.');
+  if(state.mode==='alpha'&&sourceAnalysis?.opaque&&!state.knockout&&state.toneKnockout==='none'&&!state.edgeFadeMm)warnings.push('Sumber tidak memiliki transparansi. Fades & Shadows menjaga gambar utuh; gunakan knockout yang dipilih sendiri bila ingin menghapus latar.');
+  if(['full','luminance','tonal'].includes(state.mode))warnings.push('Mode ini dapat memutus teks kecil dan garis tipis. Gunakan Fades & Shadows atau Teks & logo untuk menjaga detail.');
+  if(state.toneKnockout==='dark')warnings.push('Dark areas aktif: warna hitam dihapus, termasuk teks hitam. Pilih Light areas atau None untuk desain hitam di kain putih.');
+  if(state.toneKnockout==='light')warnings.push('Light areas aktif: warna putih dihapus; warna hitam dipertahankan sebagai tinta.');
   if(state.knockout)warnings.push(`Knockout aktif: ${state.knockoutColor.toUpperCase()} dihapus di seluruh gambar, termasuk warna yang sama di dalam desain.`);
   if(state.monochrome)warnings.push('Cetak satu warna aktif: warna asli diganti dengan warna tinta yang dipilih.');
   if(['full','luminance'].includes(state.mode)&&state.minDotMm>0)warnings.push('Titik di kontur gambar dapat terpotong lebih kecil dari diameter minimum.');
@@ -63,7 +87,7 @@ function updateDimensions(){
  }catch(e){valid=false;$('#preflight').textContent=e.message;$('#preflight').className='preflight error';$('#output-size').textContent='Periksa pengaturan';}
  $('#export').disabled=!valid||exporting||loadingSource;$('#inspect').disabled=!valid||exporting||loadingSource;return valid&&!loadingSource;
 }
-function invalidate(){revision++;previewVersion=-1;$('#preview-state').textContent='Memperbarui pratinjau…';$('#coverage').textContent='Cakupan tinta —';updateDimensions();}
+function invalidate(){revision++;previewVersion=-1;$('#preview-state').textContent='Memperbarui pratinjau…';$('#coverage').textContent='Cakupan tinta —';if(source)status('Setelan berubah · menunggu pratinjau terbaru…');updateDimensions();}
 function changed({remember=true}={}){if(remember)record();syncControls();invalidate();clearTimeout(timer);if(!exporting&&source){stopJob(false);timer=setTimeout(()=>render(true),240);}}
 function setBusy(value,isExport=false){busy=value;exporting=value&&isExport;stage.setAttribute('aria-busy',String(value));$('#progress').hidden=!value;$('#cancel').hidden=!value;$('#settings').inert=exporting;$('#upload').disabled=exporting;$('#demo').disabled=exporting;$('#empty-upload').disabled=exporting;$('#inspect').disabled=exporting||!source;updateDimensions();}
 function stopJob(announce=true){clearTimeout(timer);if(worker){worker.terminate();worker=null;}job++;const wasBusy=busy;setBusy(false);if(announce&&wasBusy){status('Proses dibatalkan. Setelan dan gambar tetap tersedia.');$('#preview-state').textContent='Pratinjau belum diperbarui';}}
@@ -124,7 +148,7 @@ function draw(){
  wholeView.hidden=!inspection;canvas.classList.toggle('picking',picking);sizeCanvas();stage.scrollLeft=left;stage.scrollTop=top;
 }
 function setView(next){view=next;for(const b of $$('[data-view]')){b.classList.toggle('selected',b.dataset.view===view);b.setAttribute('aria-pressed',String(b.dataset.view===view));}draw();}
-function setBackground(color){background=color;for(const b of $$('[data-bg]')){b.classList.toggle('selected',b.dataset.bg===color);b.setAttribute('aria-pressed',String(b.dataset.bg===color));}wrap.style.backgroundColor=color==='transparent'?'':color;wrap.style.backgroundImage=color==='transparent'?'':'none';}
+function setBackground(color){background=color;for(const b of $$('[data-bg]')){b.classList.toggle('selected',b.dataset.bg===color);b.setAttribute('aria-pressed',String(b.dataset.bg===color));}wrap.style.backgroundColor=color==='transparent'?'':color;wrap.style.backgroundImage=color==='transparent'?'':'none';updateDimensions();}
 function analyzeSource(){
  let transparent=0,partial=0;
  for(let i=3;i<source.data.length;i+=4){if(source.data[i]===0)transparent++;else if(source.data[i]<255)partial++;}
@@ -156,14 +180,14 @@ function demo(){
 }
 $('#settings').addEventListener('submit',e=>e.preventDefault());
 $('#settings').addEventListener('input',e=>{
- const el=e.target;if(el.dataset.key){state[el.dataset.key]=el.type==='checkbox'?el.checked:numericKeys.includes(el.dataset.key)?Number(el.value):el.value;$('#preset').value='custom';changed();}
+ const el=e.target;if(el.dataset.key){if(['knockout','knockoutColor','tolerance','softness'].includes(el.dataset.key))state.toneKnockout='none';state[el.dataset.key]=el.type==='checkbox'?el.checked:numericKeys.includes(el.dataset.key)?Number(el.value):el.value;$('#preset').value='custom';changed();}
  else if(el.id==='print-width'){state.widthCm=Number(el.value)*($('#units').value==='inch'?2.54:1);changed();}
  else if(el.id.startsWith('crop-')&&source){state.crop={x:Number($('#crop-x').value),y:Number($('#crop-y').value),width:Number($('#crop-width').value),height:Number($('#crop-height').value)};changed();}
 });
 $('#units').addEventListener('change',syncControls);
 $('#preset').addEventListener('change',()=>{if(presets[$('#preset').value]){const placement={widthCm:state.widthCm,dpi:state.dpi,...(state.crop?{crop:state.crop}:{})};state={...defaults,...presets[$('#preset').value],...placement};changed();}});
 $('#reset').addEventListener('click',()=>{state={...defaults,...(source?{crop:fullCrop()}:{} )};$('#preset').value='fades';changed();});
-$('#remove-background').addEventListener('click',()=>{if(!sourceAnalysis?.background)return;state.knockout=true;state.knockoutColor=sourceAnalysis.background;state.tolerance=8;state.softness=8;$('#preset').value='custom';changed();status('Knockout warna latar aktif. Periksa detail bagian dalam; Urungkan membatalkan penghapusan.');});
+$('#remove-background').addEventListener('click',()=>{if(!sourceAnalysis?.background)return;state.toneKnockout='none';state.knockout=true;state.knockoutColor=sourceAnalysis.background;state.tolerance=8;state.softness=8;$('#preset').value='custom';changed();status('Knockout warna latar aktif. Periksa detail bagian dalam; Urungkan membatalkan penghapusan.');});
 $('#undo').addEventListener('click',()=>{if(!history.length)return;future.push(snapshot());state=JSON.parse(history.pop());lastSnapshot=snapshot();$('#preset').value='custom';changed({remember:false});});
 $('#redo').addEventListener('click',()=>{if(!future.length)return;history.push(snapshot());state=JSON.parse(future.pop());lastSnapshot=snapshot();$('#preset').value='custom';changed({remember:false});});
 $('#reset-crop').addEventListener('click',()=>{if(source){state.crop=fullCrop();changed();}});
@@ -175,7 +199,7 @@ $('#export').addEventListener('click',()=>render(false));$('#cancel').addEventLi
 for(const b of $$('[data-view]'))b.addEventListener('click',()=>{picking=false;$('#eyedropper').setAttribute('aria-pressed','false');setView(b.dataset.view);});
 for(const b of $$('[data-bg]'))b.addEventListener('click',()=>setBackground(b.dataset.bg));$('#fabric-color').addEventListener('input',e=>setBackground(e.target.value));$('#zoom').addEventListener('change',sizeCanvas);new ResizeObserver(sizeCanvas).observe(stage);
 $('#eyedropper').addEventListener('click',()=>{if(!source){status('Unggah gambar sebelum memakai pipet.',true);return;}picking=!picking;$('#eyedropper').setAttribute('aria-pressed',String(picking));if(picking)setView('original');else draw();});
-canvas.addEventListener('click',e=>{if(!picking||!source)return;const r=canvas.getBoundingClientRect(),point=pickPoint((e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height),x=point.x,y=point.y,i=(y*source.width+x)*4;if(!source.data[i+3]){status('Piksel ini transparan. Pilih bagian berwarna.',true);return;}state.knockoutColor='#'+[...source.data.slice(i,i+3)].map(v=>v.toString(16).padStart(2,'0')).join('');state.knockout=true;picking=false;$('#eyedropper').setAttribute('aria-pressed','false');setView('result');changed();});
+canvas.addEventListener('click',e=>{if(!picking||!source)return;const r=canvas.getBoundingClientRect(),point=pickPoint((e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height),x=point.x,y=point.y,i=(y*source.width+x)*4;if(!source.data[i+3]){status('Piksel ini transparan. Pilih bagian berwarna.',true);return;}state.knockoutColor='#'+[...source.data.slice(i,i+3)].map(v=>v.toString(16).padStart(2,'0')).join('');state.toneKnockout='none';state.knockout=true;picking=false;$('#eyedropper').setAttribute('aria-pressed','false');setView('result');changed();});
 $('#save-recipe').addEventListener('click',()=>download(new Blob([JSON.stringify({format:'aql-dtf-settings',version:1,settings:state},null,2)],{type:'application/json'}),'aql-dtf-setelan.json'));
 $('#load-recipe').addEventListener('click',()=>$('#recipe-file').click());
 $('#recipe-file').addEventListener('change',async e=>{const file=e.target.files[0];if(!file)return;try{if(file.size>50000)throw new Error('File setelan terlalu besar.');const recipe=JSON.parse(await file.text());if(recipe.format!=='aql-dtf-settings'||recipe.version!==1||!recipe.settings||typeof recipe.settings!=='object')throw new Error('Format setelan AQL tidak valid.');const clean={...defaults};for(const key of Object.keys(defaults)){if(!(key in recipe.settings))continue;const value=recipe.settings[key];if(typeof value!==typeof defaults[key]||(typeof value==='number'&&!Number.isFinite(value)))throw new Error(`Nilai ${key} tidak valid.`);clean[key]=value;}if(recipe.settings.crop){const c=recipe.settings.crop;if(['x','y','width','height'].some(k=>!Number.isInteger(c[k])))throw new Error('Crop tidak valid.');clean.crop={x:c.x,y:c.y,width:c.width,height:c.height};}

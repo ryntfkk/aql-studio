@@ -56,6 +56,20 @@ Port bawaan 3001. Untuk port lain: `$env:PORT='3002'; npm start`. Jika Chrome be
 
 ## Raster / Halftone DTF
 
+### Kontrol cepat
+
+- **Full Design**: mode tonal baru dengan tiga kurva tinta — More Ink, Balanced, Less Ink. Cakupan berubah secara berurutan, bukan sekadar nama preset. Mode geometris lama tetap ada di pilihan lanjutan sebagai **Celah merata**.
+- **Fades & Shadows**: menjaga warna solid dan meraster alpha; Ink Level dinonaktifkan karena tidak dipakai di mode ini. Ini mode bawaan, dengan knockout **None**.
+- **Dot Size**: slider 15–65 LPI, tersinkron dengan angka di kontrol lanjutan. Nilai kustom di luar rentang slider ditandai dan tetap dipertahankan.
+- **Vintage / Standard / Fine**: 22 / 35 / 50 LPI, titik lingkaran, sudut 22,5°. Mengubah gaya tidak mengubah ukuran cetak, mode, atau knockout.
+- **Dark areas**: menghapus komponen hitam untuk dasar gelap; teks hitam juga ikut dihapus. **Light areas**: menghapus komponen putih untuk dasar terang, menjaga hitam. **None**: tidak menghapus warna tertentu; Full Design tetap memberi celah raster.
+
+Knockout tonal menghitung sisa alpha dari komponen RGB maksimum (dark) atau minimum (light), lalu mengeluarkan kontribusi warna dasar dari RGB tinta. Ini menghindari pemudaran ganda saat gradasi dikompositkan kembali pada hitam/putih. Warna kain selain hitam/putih memerlukan knockout warna kustom. Brightness/saturation/sharpen dan pilihan tinta tetap dapat mengubah warna. Minimum titik/celah tidak berlaku pada mode tonal yang mendekati cakupan solid; nilai itu berlaku pada mode geometris dan luminansi.
+
+Kurva tinta More/Balanced/Less memakai eksponen 0,70 / 1 / 1,50. Tanpa knockout, batas cakupan nominalnya 90% / 75% / 55%, sebelum density dan perlindungan kontur. Proteksi kontur mempertahankan bagian ber-alpha tinggi yang bersebelahan dengan transparansi; tidak menjamin semua tulisan kecil bertahan. Pilih Teks & logo atau Fades untuk lettering. Pratinjau dan PNG memakai grid ekspor yang sama; simulasi CMYK tetap hanya memengaruhi tampilan warna.
+
+`node tests/dtf-tonal.mjs` memeriksa kurva tinta, endpoint knockout, kompensasi gradasi, detail kontur, dan konsistensi strip. `node tests/dtf-quick.mjs` memeriksa tombol cepat sampai unduhan PNG. `node tests/dtf-preview-parity.mjs` menguji kesesuaian PNG aktual dengan pratinjau pada semua mode dan kombinasi tinta/knockout. Kualitas dibanding DTFWiz belum dinilai melalui uji cetak langsung; fitur tidak menjamin hasil fisik lebih baik untuk semua desain.
+
 Buka **http://localhost:3001/dtf.html** atau pilih **Raster DTF** di header Marketplace Studio. Seluruh pemrosesan gambar dilakukan di browser lokal, tanpa mengirim gambar ke layanan luar. PNG/JPG/WebP hingga 60 MB dan 40 megapiksel dapat dimuat.
 
 Pilih mode berdasarkan desain:
