@@ -13,12 +13,10 @@ self.onmessage=async({data:request})=>{
   }
   let active=settings,previewWidth,previewHeight,accum;
   if(preview){
-   // Render above display resolution, then area-average. Directly screening a
-   // tiny preview aliases dots into missing strokes and misrepresents coverage.
+   // Use exactly the export pixel grid and DPI. Only the completed raster is
+   // reduced for display; re-screening at proxy DPI changes holes and contours.
    const scale=Math.min(1,1200/Math.max(settings.width,settings.height));
    previewWidth=Math.max(1,Math.round(settings.width*scale));previewHeight=Math.max(1,Math.round(settings.height*scale));
-   const samples=Math.min(3,1/scale);
-   active={...settings,width:Math.max(1,Math.round(previewWidth*samples)),height:Math.max(1,Math.round(previewHeight*samples)),dpi:settings.dpi*scale*samples};
    accum=new Float32Array(previewWidth*previewHeight*5);
   }
   const encoder=preview?null:createPngEncoder(active.width,active.height,settings.dpi);

@@ -70,7 +70,7 @@ function download(blob,name){const url=URL.createObjectURL(blob),a=document.crea
 function render(preview=true,inspect=false){
  if(exporting&&preview)return;
  if(!source||!updateDimensions())return;
- stopJob(false);const id=++job,version=revision,settings=structuredClone(state);setBusy(true,!preview);$('#progress').value=0;status(inspect?'Mengolah detail pada resolusi cetak…':preview?'Mengolah pratinjau…':'Merender PNG pada resolusi penuh…');
+ stopJob(false);const id=++job,version=revision,settings=structuredClone(state);setBusy(true,!preview);$('#progress').value=0;status(inspect?'Mengolah detail pada resolusi cetak…':preview?'Mengolah pratinjau dari resolusi ekspor…':'Merender PNG pada resolusi penuh…');
  worker=new Worker('/dtf-worker.js',{type:'module'});
  worker.onerror=e=>{if(id!==job)return;stopJob(false);status('Pengolahan gagal. Coba ukuran cetak lebih kecil. '+(e.message||''),true);};
  worker.onmessage=({data:m})=>{
@@ -115,7 +115,7 @@ function draw(){
  if(view!=='underbase'&&$('#color-proof').value==='cmyk'){const pixels=ctx.getImageData(0,0,canvas.width,canvas.height);applyPrintProof(pixels.data);ctx.putImageData(pixels,0,0);}
  updateProofNote();
  if(view==='original'){$('#preview-state').textContent=picking?'Klik warna untuk knockout':'Gambar asli · tanpa crop / koreksi';$('#preview-note').textContent='Tampilan sumber asli. Klik pipet untuk mengambil warna; warna kain tidak ikut diekspor.';}
- else{$('#preview-state').textContent=inspection?`DETAIL CETAK 1:1 · ${canvas.width} × ${canvas.height} PX`:previewVersion!==revision?'Hasil belum diperbarui':'PRATINJAU · MAKS. 1.200 PX';$('#preview-note').textContent=inspection?'Potongan hasil pada resolusi ekspor. Zoom 100% menampilkan piksel cetak 1:1. Pilih Hasil raster untuk kembali ke seluruh desain.':'Pratinjau diperkecil hingga 1.200 px; zoom memakai piksel pratinjau. Gunakan Detail cetak 1:1 untuk memeriksa titik asli. Latar tidak diekspor.';}
+ else{$('#preview-state').textContent=inspection?`DETAIL CETAK 1:1 · ${canvas.width} × ${canvas.height} PX`:previewVersion!==revision?'Hasil belum diperbarui':'PRATINJAU · MAKS. 1.200 PX';$('#preview-note').textContent=inspection?'Potongan hasil pada resolusi ekspor. Zoom 100% menampilkan piksel cetak 1:1. Pilih Hasil raster untuk kembali ke seluruh desain.':'Pola dihitung pada resolusi ekspor lalu diperkecil hingga 1.200 px; zoom memakai piksel pratinjau. Gunakan Detail cetak 1:1 untuk memeriksa titik asli. Latar tidak diekspor.';}
  if(view==='underbase')$('#preview-note').textContent+=' Mask putih menunjukkan cakupan alpha, bukan separasi white underbase RIP.';
  if(view==='original'){$('#preview-state').textContent=picking?'Klik warna untuk knockout':'Asli · posisi sejajar hasil';$('#preview-note').textContent='Warna asli pada crop, posisi cermin, zoom, dan area detail yang sama dengan hasil.';}
  else if(inspection)$('#preview-note').textContent='Area detail tetap sama saat berganti tampilan. Pilih Seluruh gambar untuk keluar dari detail.';
