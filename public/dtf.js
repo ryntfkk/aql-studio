@@ -9,6 +9,7 @@ const numericKeys=Object.keys(defaults).filter(k=>typeof defaults[k]==='number')
 let state={...defaults},source=null,sourceName='desain',sourceCanvas=null,previewCanvas=null,inspection=false,view='result',background='transparent',picking=false,worker=null,job=0,timer=null,busy=false,exporting=false,loadSequence=0,history=[],future=[],lastSnapshot='',previewVersion=-1,revision=0,sourceAnalysis=null;
 const canvas=$('#preview'),ctx=canvas.getContext('2d'),stage=$('#stage'),wrap=$('#canvas-wrap');
 let previewFrame=null;
+let loadingSource=false;
 const proofControls=document.createElement('div');proofControls.className='proof-controls';proofControls.innerHTML='<label for="color-proof">Pratinjau warna</label><select id="color-proof"><option value="cmyk">Simulasi CMYK umum</option><option value="rgb">RGB asli</option></select><p id="proof-note">Perkiraan warna cetak · acuan SWOP untuk cetak offset, bukan profil mesin DTF. Hasil nyata dapat berbeda. Ekspor PNG tetap RGB.</p>';$('.preview-toolbar').after(proofControls);
 $('#color-proof').addEventListener('change',()=>{updateProofNote();draw();});
 function updateProofNote(){ $('#proof-note').textContent=$('#color-proof').value==='cmyk'?(view==='underbase'?'Mask putih hanya menunjukkan alpha dan tidak diberi simulasi warna. ':'')+'Perkiraan warna cetak · acuan SWOP untuk cetak offset, bukan profil mesin DTF. Hasil nyata dapat berbeda. Ekspor PNG tetap RGB.':'RGB asli · simulasi warna mati. Ekspor PNG tetap RGB.';}
@@ -22,10 +23,10 @@ function pickPoint(u,v){
 }
 function status(message,error=false){$('#status').textContent=message;$('#status').classList.toggle('error',error);}
 function syncControls(){
- for(const el of $$('[data-key]')){const v=state[el.dataset.key];if(el.type==='checkbox')el.checked=!!v;else{if(el.dataset.key==='dpi'&&![...el.options].some(o=>o.value===String(v))){const o=document.createElement('option');o.value=v;o.textContent=`${v} DPI · kustom`;el.append(o);}el.value=v;}}
- $('#print-width').value=Number((state.widthCm/($('#units').value==='inch'?2.54:1)).toFixed(4));
+ for(const el of $$('[data-key]')){const v=state[el.dataset.key];if(el.type==='checkbox')el.checked=!!v;else{if(el.dataset.key==='dpi'&&![...el.options].some(o=>o.value===String(v))){const o=document.createElement('option');o.value=v;o.textContent=`${v} DPI · kustom`;el.append(o);}if(el!==document.activeElement||el.type!=='number')el.value=v;}}
+ if(document.activeElement!==$('#print-width'))$('#print-width').value=Number((state.widthCm/($('#units').value==='inch'?2.54:1)).toFixed(4));
  const c=state.crop||{x:0,y:0,width:source?.width||1,height:source?.height||1};
- for(const k of ['x','y','width','height'])$('#crop-'+k).value=c[k];
+ for(const k of ['x','y','width','height'])if(document.activeElement!==$('#crop-'+k))$('#crop-'+k).value=c[k];
  for(const el of $$('output[data-for]'))el.value=state[el.dataset.for]+(['density','saturation'].includes(el.dataset.for)?'%':'');
  $('#mode-help').textContent=modeHelp[state.mode]||'';
  const geometrical=['full','luminance'].includes(state.mode);
@@ -60,9 +61,9 @@ function updateDimensions(){
   $('#preflight').textContent=warnings.join(' ')||'Ukuran valid. Periksa detail raster sebelum mencetak.';
   $('#preflight').className='preflight'+(warnings.length?' warning':'');
  }catch(e){valid=false;$('#preflight').textContent=e.message;$('#preflight').className='preflight error';$('#output-size').textContent='Periksa pengaturan';}
- $('#export').disabled=!valid||exporting;$('#inspect').disabled=!valid||exporting;return valid;
+ $('#export').disabled=!valid||exporting||loadingSource;$('#inspect').disabled=!valid||exporting||loadingSource;return valid&&!loadingSource;
 }
-function invalidate(){revision++;previewVersion=-1;inspection=false;$('#preview-state').textContent='Memperbarui pratinjau…';$('#coverage').textContent='Cakupan tinta —';updateDimensions();}
+function invalidate(){revision++;previewVersion=-1;$('#preview-state').textContent='Memperbarui pratinjau…';$('#coverage').textContent='Cakupan tinta —';updateDimensions();}
 function changed({remember=true}={}){if(remember)record();syncControls();invalidate();clearTimeout(timer);if(!exporting&&source){stopJob(false);timer=setTimeout(()=>render(true),240);}}
 function setBusy(value,isExport=false){busy=value;exporting=value&&isExport;stage.setAttribute('aria-busy',String(value));$('#progress').hidden=!value;$('#cancel').hidden=!value;$('#settings').inert=exporting;$('#upload').disabled=exporting;$('#demo').disabled=exporting;$('#empty-upload').disabled=exporting;$('#inspect').disabled=exporting||!source;updateDimensions();}
 function stopJob(announce=true){clearTimeout(timer);if(worker){worker.terminate();worker=null;}job++;const wasBusy=busy;setBusy(false);if(announce&&wasBusy){status('Proses dibatalkan. Setelan dan gambar tetap tersedia.');$('#preview-state').textContent='Pratinjau belum diperbarui';}}
@@ -119,6 +120,7 @@ function draw(){
  if(view==='underbase')$('#preview-note').textContent+=' Mask putih menunjukkan cakupan alpha, bukan separasi white underbase RIP.';
  if(view==='original'){$('#preview-state').textContent=picking?'Klik warna untuk knockout':'Asli · posisi sejajar hasil';$('#preview-note').textContent='Warna asli pada crop, posisi cermin, zoom, dan area detail yang sama dengan hasil.';}
  else if(inspection)$('#preview-note').textContent='Area detail tetap sama saat berganti tampilan. Pilih Seluruh gambar untuk keluar dari detail.';
+ if(previewVersion!==revision&&previewCanvas)$('#preview-state').textContent='Hasil lama · setelan terbaru belum selesai diproses';
  wholeView.hidden=!inspection;canvas.classList.toggle('picking',picking);sizeCanvas();stage.scrollLeft=left;stage.scrollTop=top;
 }
 function setView(next){view=next;for(const b of $$('[data-view]')){b.classList.toggle('selected',b.dataset.view===view);b.setAttribute('aria-pressed',String(b.dataset.view===view));}draw();}
@@ -135,15 +137,15 @@ function analyzeSource(){
 }
 async function acceptFile(file){
  if(!file)return;if(!['image/png','image/jpeg','image/webp'].includes(file.type)){status('Format tidak didukung. Gunakan PNG, JPG, atau WebP.',true);return;}if(file.size>60*1024*1024){status('File melebihi 60 MB.',true);return;}
- const seq=++loadSequence;stopJob(false);status('Membaca gambar…');
- let bitmap;try{bitmap=await createImageBitmap(file);if(seq!==loadSequence){bitmap.close();return;}if(bitmap.width*bitmap.height>40e6||bitmap.width>30000||bitmap.height>30000)throw new Error('Gambar sumber melebihi batas 40 MP / 30.000 px per sisi.');const c=document.createElement('canvas');c.width=bitmap.width;c.height=bitmap.height;c.getContext('2d').drawImage(bitmap,0,0);setSource(c,file.name);}catch(e){status('Gambar tidak dapat dibuka: '+e.message,true);}finally{bitmap?.close();$('#upload').value='';}
+ const seq=++loadSequence;stopJob(false);loadingSource=true;updateDimensions();status('Membaca gambar…');
+ let bitmap;try{bitmap=await createImageBitmap(file);if(seq!==loadSequence)return;if(bitmap.width*bitmap.height>40e6||bitmap.width>30000||bitmap.height>30000)throw new Error('Gambar sumber melebihi batas 40 MP / 30.000 px per sisi.');const c=document.createElement('canvas');c.width=bitmap.width;c.height=bitmap.height;c.getContext('2d').drawImage(bitmap,0,0);loadingSource=false;setSource(c,file.name);}catch(e){if(seq===loadSequence)status('Gambar tidak dapat dibuka: '+e.message,true);}finally{bitmap?.close();if(seq===loadSequence){loadingSource=false;updateDimensions();$('#upload').value='';}}
 }
 function setSource(c,name){
  previewFrame=null;sourceCanvas=c;const pixels=c.getContext('2d').getImageData(0,0,c.width,c.height);source={data:pixels.data,width:c.width,height:c.height};sourceName=name.replace(/\.[^.]+$/,'').replace(/[^a-zA-Z0-9_-]+/g,'-').slice(0,70)||'desain';previewCanvas=null;inspection=false;state.crop=fullCrop();history=[];future=[];lastSnapshot=snapshot();$('#source-info').textContent=`${name} · ${c.width.toLocaleString('id-ID')} × ${c.height.toLocaleString('id-ID')} px`;analyzeSource();
  $('#trim').disabled=false;$('#reset-crop').disabled=false;const width=state.widthCm/2.54*state.dpi,height=width*source.height/source.width;$('#detail-x').value=Math.max(0,Math.floor(width/2-256));$('#detail-y').value=Math.max(0,Math.floor(height/2-256));setView('result');changed({remember:false});
 }
 function demo(){
- loadSequence++;
+ loadSequence++;loadingSource=false;
  const c=document.createElement('canvas');c.width=1400;c.height=1600;const g=c.getContext('2d');
  const grad=g.createRadialGradient(700,610,50,700,610,550);grad.addColorStop(0,'#e2d7a5');grad.addColorStop(.4,'#c8a56c');grad.addColorStop(.73,'#7c916b');grad.addColorStop(1,'#6f8b5900');g.fillStyle=grad;g.fillRect(70,50,1260,1150);
  g.strokeStyle='#f4edd5';g.lineWidth=4;for(let i=0;i<12;i++){g.beginPath();g.ellipse(700,570,185+i*17,220+i*25,.5,0,Math.PI*2);g.stroke();}

@@ -2,6 +2,8 @@
 
 Repository: https://github.com/ryntfkk/aql-studio
 
+Audit 4 Desember 2026: ekspor/inspeksi dikunci selama decode gambar baru; input angka mempertahankan pengetikan desimal; detail yang belum dihitung ulang ditandai sebagai hasil lama; perpindahan proyek dikunci selama simpan; permintaan ekspor paralel diperiksa ulang setelah unggahan selesai. `npm run test:dtf` mencakup regresi status UI dan kesesuaian pratinjau/ekspor. `npm run test:export-lock` menjalankan server tes terpisah pada port 3009 untuk memeriksa dua unggahan ekspor bersamaan. Restart server setelah memperbarui kode server.
+
 Setelah clone, jalankan `npm ci` lalu `npm start`. Buka http://localhost:3001 untuk editor katalog atau http://localhost:3001/dtf.html untuk Raster DTF.
 
 ## Simulasi warna cetak

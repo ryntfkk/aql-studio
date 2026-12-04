@@ -7,7 +7,8 @@
     "start": "node server.mjs",
     "check": "node --check server.mjs && node --check public/app.js && node --check public/renderer.js && node --check public/dtf-core.js && node --check public/dtf-worker.js && node --check public/dtf-png.js && node --check public/dtf.js && node --check public/dtf-proof.js",
     "test": "node tests/smoke.mjs",
-    "test:dtf": "node tests/dtf-core.mjs && node tests/dtf-worker.mjs && node tests/dtf-browser.mjs && node tests/dtf-proof.mjs"
+    "test:dtf": "node tests/dtf-core.mjs && node tests/dtf-worker.mjs && node tests/dtf-browser.mjs && node tests/dtf-proof.mjs && node tests/dtf-preview-parity.mjs && node tests/dtf-state.mjs",
+    "test:export-lock": "node tests/export-lock.mjs"
   },
   "engines": {
     "node": ">=18"

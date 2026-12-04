@@ -60,6 +60,8 @@ const server=http.createServer(async(req,res)=>{
   if(req.method==='POST'&&pathname==='/api/export'){
    if(exporting)throw fail('Ekspor lain sedang berlangsung. Tunggu sebentar.',409);
    const b=await body(req);if(b.page!=='all'&&(!Number.isInteger(b.page)||b.page<1||b.page>6))throw fail('Halaman ekspor tidak valid.');validate(b.data);
+   // Body parsing yields; another request may acquire the export slot meanwhile.
+   if(exporting)throw fail('Ekspor lain sedang berlangsung. Tunggu sebentar.',409);
    exporting=true;try{const out=await exportImages(b.data,b.page);res.writeHead(200,{'Content-Type':out.type,'Content-Disposition':`attachment; filename="aql-marketplace.${out.ext}"`,'Cache-Control':'no-store'});res.end(out.bytes);}finally{exporting=false;}return;
   }
   if(req.method!=='GET')throw fail('Metode tidak didukung.',405);
